@@ -20,13 +20,14 @@ struct LendingLedgerView: View {
                     PersonRow(person: person)
                 }
                 .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                    if person.netBalance != 0 {
-                        Button {
-                            personToSettle = person
-                        } label: {
-                            Label("Settle", systemImage: "checkmark.circle.fill")
-                        }
-                        .tint(.green)
+                    personActions(for: person)
+                }
+                .contextMenu {
+                    personActions(for: person)
+                    Button(role: .destructive) {
+                        deletePerson(person)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
                     }
                 }
             }
@@ -68,7 +69,7 @@ struct LendingLedgerView: View {
             presenting: personPendingDeletion
         ) { person in
             Button("Delete", role: .destructive) {
-                modelContext.delete(person)
+                safelyDelete(person: person, context: modelContext)
             }
             Button("Cancel", role: .cancel) {}
         } message: { person in
@@ -78,15 +79,30 @@ struct LendingLedgerView: View {
 
     private func deletePeople(at offsets: IndexSet) {
         for index in offsets {
-            let person = people[index]
-            // Entries cascade; the linked Transactions stay — that money
-            // really moved, so account history remains accurate.
-            if person.netBalance == 0 {
-                modelContext.delete(person)
-            } else {
-                // Unsettled — ask before dropping them from the ledger.
-                personPendingDeletion = person
+            deletePerson(people[index])
+        }
+    }
+
+    private func deletePerson(_ person: Person) {
+        // Entries cascade; the linked Transactions stay — that money
+        // really moved, so account history remains accurate.
+        if person.netBalance == 0 {
+            safelyDelete(person: person, context: modelContext)
+        } else {
+            // Unsettled — ask before dropping them from the ledger.
+            personPendingDeletion = person
+        }
+    }
+
+    @ViewBuilder
+    private func personActions(for person: Person) -> some View {
+        if person.netBalance != 0 {
+            Button {
+                personToSettle = person
+            } label: {
+                Label("Settle", systemImage: "checkmark.circle.fill")
             }
+            .tint(.green)
         }
     }
 }

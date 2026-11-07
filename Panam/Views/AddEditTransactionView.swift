@@ -71,6 +71,7 @@ struct AddEditTransactionView: View {
     @State private var secondPaymentMethod: PaymentMethod?
     @State private var secondUPIApp = ""
     @State private var secondAccount: Account?
+    @State private var secondAmount: Double?
     @State private var additionalPaymentMethods: [AdditionalPaymentMethod] = []
     @State private var upiApp = ""
     @State private var showingVoiceEntry = false
@@ -260,6 +261,7 @@ struct AddEditTransactionView: View {
         }
         guard selectedAccount != nil && selectedCategory != nil else { return false }
         if secondPaymentMethod != nil {
+            guard let secondAmount, secondAmount > 0, secondAmount < amount else { return false }
             return secondAccount != nil
         }
         return true
@@ -272,7 +274,7 @@ struct AddEditTransactionView: View {
                 AdditionalPaymentMethod(
                     method: secondPaymentMethod,
                     detail: secondAccount?.name ?? "",
-                    amount: nil,
+                    amount: secondAmount,
                     upiApp: secondUPIApp,
                     accountBackupID: secondAccount?.backupID
                 )
@@ -282,12 +284,59 @@ struct AddEditTransactionView: View {
         }
     }
 
+    /// The portion of the total left over for the primary payment method once
+    /// the additional method's share is subtracted, or nil when there's no
+    /// valid split to show.
+    private var secondAmountRemainder: Double? {
+        guard let amount, let secondAmount, secondAmount > 0, secondAmount < amount else { return nil }
+        return amount - secondAmount
+    }
+
     /// The signed amount actually applied to the account/stored on the transaction.
     /// Only .adjustment carries a sign; every other type stores a positive magnitude.
     private var signedAmount: Double? {
         guard let amount else { return nil }
         guard type == .adjustment else { return amount }
         return adjustmentIsPositive ? amount : -amount
+    }
+
+    @ViewBuilder
+    private var additionalPaymentMethodSection: some View {
+        Section {
+            Picker("Payment Method", selection: $secondPaymentMethod) {
+                Text("Not set").tag(nil as PaymentMethod?)
+                ForEach(PaymentMethod.allCases.filter { $0 != paymentMethod }, id: \.self) { method in
+                    Text(method.rawValue).tag(method as PaymentMethod?)
+                }
+            }
+
+            if secondPaymentMethod == .upi {
+                Picker("UPI App", selection: $secondUPIApp) {
+                    Text("Select UPI App").tag("")
+                    ForEach(knownUPIApps, id: \.self) { app in
+                        Text(app).tag(app)
+                    }
+                }
+            }
+
+            if secondPaymentMethod != nil {
+                Picker("Account", selection: $secondAccount) {
+                    Text("Select Account").tag(nil as Account?)
+                    ForEach(compatibleAccounts(for: secondPaymentMethod)) { account in
+                        Text(account.name).tag(account as Account?)
+                    }
+                }
+
+                TextField("Amount Paid With This Method", value: $secondAmount, format: .number)
+                    .keyboardType(.decimalPad)
+            }
+        } header: {
+            Text("Additional Payment Method")
+        } footer: {
+            if let secondAmountRemainder {
+                Text("Remaining \(secondAmountRemainder, format: Self.inrFormat) is expected via the primary method.")
+            }
+        }
     }
 
     var body: some View {
@@ -400,32 +449,7 @@ struct AddEditTransactionView: View {
                     }
 
                     if paymentMethod != nil {
-                        Section("Additional Payment Method") {
-                            Picker("Payment Method", selection: $secondPaymentMethod) {
-                                Text("Not set").tag(nil as PaymentMethod?)
-                                ForEach(PaymentMethod.allCases.filter { $0 != paymentMethod }, id: \.self) { method in
-                                    Text(method.rawValue).tag(method as PaymentMethod?)
-                                }
-                            }
-
-                            if secondPaymentMethod == .upi {
-                                Picker("UPI App", selection: $secondUPIApp) {
-                                    Text("Select UPI App").tag("")
-                                    ForEach(knownUPIApps, id: \.self) { app in
-                                        Text(app).tag(app)
-                                    }
-                                }
-                            }
-
-                            if secondPaymentMethod != nil {
-                                Picker("Account", selection: $secondAccount) {
-                                    Text("Select Account").tag(nil as Account?)
-                                    ForEach(compatibleAccounts(for: secondPaymentMethod)) { account in
-                                        Text(account.name).tag(account as Account?)
-                                    }
-                                }
-                            }
-                        }
+                        additionalPaymentMethodSection
                     }
                 }
 
@@ -577,6 +601,7 @@ struct AddEditTransactionView: View {
                     secondPaymentMethod = nil
                     secondUPIApp = ""
                     secondAccount = nil
+                    secondAmount = nil
                     additionalPaymentMethods = []
                     selectedCategory = nil
                 } else {
@@ -653,6 +678,7 @@ struct AddEditTransactionView: View {
                     secondPaymentMethod = nil
                     secondUPIApp = ""
                     secondAccount = nil
+                    secondAmount = nil
                 }
                 if let selectedAccount,
                           !filteredAccounts.contains(where: { $0 === selectedAccount }) {
@@ -674,6 +700,9 @@ struct AddEditTransactionView: View {
                 syncAdditionalPaymentMethods()
             }
             .onChange(of: secondAccount) {
+                syncAdditionalPaymentMethods()
+            }
+            .onChange(of: secondAmount) {
                 syncAdditionalPaymentMethods()
             }
             .navigationTitle(isEditing ? "Edit Transaction" : "New Transaction")
@@ -714,6 +743,7 @@ struct AddEditTransactionView: View {
             secondPaymentMethod = nil
             secondUPIApp = ""
             secondAccount = nil
+            secondAmount = nil
             additionalPaymentMethods = []
         }
 
@@ -770,10 +800,12 @@ struct AddEditTransactionView: View {
             secondPaymentMethod = second.method
             secondUPIApp = second.upiApp
             secondAccount = accounts.first(where: { $0.backupID == second.accountBackupID })
+            secondAmount = second.amount
         } else {
             secondPaymentMethod = nil
             secondUPIApp = ""
             secondAccount = nil
+            secondAmount = nil
         }
         upiApp = transaction.upiApp ?? ""
         if transaction.type.isTransferLike {

@@ -118,11 +118,11 @@ enum StatementAutoFetchProcessor {
 
         for summary in summaries {
             guard let data = try? await GmailFetcher.downloadAttachment(
-                messageID: summary.id, attachmentID: summary.attachmentID
-            ), let document = PDFDocument(data: data) else { continue }
+                messageID: summary.messageID, attachmentID: summary.attachmentID
+            ), let document = StatementReconciler.loadDocument(from: data) else { continue }
 
             let owningCard: Account?
-            if document.isLocked {
+            if StatementReconciler.requiresPassword(document, data: data) {
                 // Trying every due card's saved password both unlocks the
                 // PDF and identifies whose statement it is in one step —
                 // there's no readable text to run detectAccount on until

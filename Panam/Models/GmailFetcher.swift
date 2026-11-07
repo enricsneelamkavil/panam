@@ -22,7 +22,14 @@ struct GmailMessage {
 /// attachment bytes up front — that only happens once the user taps a
 /// specific email to import.
 struct GmailMessageSummary: Identifiable {
-    let id: String
+    /// A message can now surface more than one of these (see
+    /// fetchStatementSummaries), so the Identifiable id combines the
+    /// message and attachment ids rather than reusing the bare message id,
+    /// which would collide across a message's multiple attachments.
+    /// messageID — the real Gmail message id — is what downloadAttachment
+    /// actually needs; callers must use it, not `id`, for that call.
+    var id: String { "\(messageID)-\(attachmentID)" }
+    let messageID: String
     let subject: String
     let from: String
     let dateString: String
@@ -35,6 +42,7 @@ enum GmailFetchError: LocalizedError {
     case tokenUnavailable
     case http(Int, String)
     case decoding
+    case attachmentIncomplete(expected: Int, got: Int)
 
     var errorDescription: String? {
         switch self {
@@ -46,6 +54,8 @@ enum GmailFetchError: LocalizedError {
             return "Gmail API error \(code): \(message)"
         case .decoding:
             return "Couldn't read the response from Gmail."
+        case .attachmentIncomplete(let expected, let got):
+            return "Downloaded attachment was incomplete (got \(got) of \(expected) bytes) — try fetching again."
         }
     }
 }
@@ -115,9 +125,7 @@ enum GmailFetcher {
 
         var summaries: [GmailMessageSummary] = []
         for id in messageIDs {
-            if let summary = try await fetchStatementSummary(id: id, accessToken: accessToken) {
-                summaries.append(summary)
-            }
+            summaries.append(contentsOf: try await fetchStatementSummaries(id: id, accessToken: accessToken))
         }
         return summaries
     }
@@ -138,6 +146,15 @@ enum GmailFetcher {
         let decoded = try JSONDecoder().decode(AttachmentResponse.self, from: responseData)
         guard let pdfData = decodeBase64URLData(decoded.data) else {
             throw GmailFetchError.decoding
+        }
+        // Gmail reports the attachment's true byte count alongside the
+        // base64url payload — cross-checking against it catches a silently
+        // truncated/incomplete download (e.g. a background-session hiccup)
+        // instead of handing a corrupt-but-still-parseable-as-a-shell PDF
+        // to PDFKit, which is exactly the kind of failure that looks like
+        // "opened fine, found nothing" rather than an obvious error.
+        guard pdfData.count == decoded.size else {
+            throw GmailFetchError.attachmentIncomplete(expected: decoded.size, got: pdfData.count)
         }
         return pdfData
     }
@@ -196,6 +213,7 @@ enum GmailFetcher {
 
     private struct AttachmentResponse: Decodable {
         let data: String
+        let size: Int
     }
 
     private static func fetchMessage(id: String, accessToken: String) async throws -> GmailMessage? {
@@ -211,47 +229,61 @@ enum GmailFetcher {
         return GmailMessage(id: decoded.id, subject: subject, snippet: decoded.snippet ?? "", bodyText: bodyText)
     }
 
-    /// nil when the message has no PDF attachment at all (shouldn't happen
-    /// given the `has:attachment filename:pdf` query, but a query match
-    /// doesn't guarantee the MIME tree parses the way we expect it to).
-    private static func fetchStatementSummary(id: String, accessToken: String) async throws -> GmailMessageSummary? {
+    /// Empty when the message has no PDF attachment at all (shouldn't
+    /// happen given the `has:attachment filename:pdf` query, but a query
+    /// match doesn't guarantee the MIME tree parses the way we expect it
+    /// to) — or when it has more than one, since some bank mailers (seen
+    /// with HSBC) attach a second, unrelated PDF alongside the real
+    /// statement — e.g. a "Key Fact Statement" terms-and-conditions leaflet
+    /// that resends every cycle — and only one of those is ever the actual
+    /// statement. One GmailMessageSummary comes back per attachment found
+    /// rather than picking a single "best" one, so every attachment gets
+    /// its own row and its own chance to be recognized/reconciled — a
+    /// harmless, informative extra row for a leaflet that turns out to
+    /// have no transactions on it, versus a silent wrong guess that misses
+    /// the real statement entirely.
+    private static func fetchStatementSummaries(id: String, accessToken: String) async throws -> [GmailMessageSummary] {
         let url = URL(string: "\(apiBase)/messages/\(id)?format=full")!
         let data = try await get(url, accessToken: accessToken)
         let decoded = try JSONDecoder().decode(MessageResponse.self, from: data)
 
-        guard let payload = decoded.payload,
-              let attachment = findPDFAttachment(in: payload) else {
-            return nil
-        }
+        guard let payload = decoded.payload else { return [] }
+        let attachments = findPDFAttachments(in: payload)
+        guard !attachments.isEmpty else { return [] }
 
         func header(_ name: String) -> String? {
             decoded.payload?.headers?.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value
         }
 
-        return GmailMessageSummary(
-            id: decoded.id,
-            subject: header("Subject") ?? "(no subject)",
-            from: header("From") ?? "",
-            dateString: header("Date") ?? "",
-            attachmentID: attachment.attachmentID,
-            attachmentFilename: attachment.filename
-        )
+        return attachments.map { attachment in
+            GmailMessageSummary(
+                messageID: decoded.id,
+                subject: header("Subject") ?? "(no subject)",
+                from: header("From") ?? "",
+                dateString: header("Date") ?? "",
+                attachmentID: attachment.attachmentID,
+                attachmentFilename: attachment.filename
+            )
+        }
     }
 
-    /// Depth-first search of the MIME tree for the first PDF part — by
+    /// Full traversal of the MIME tree collecting every PDF part — by
     /// declared mimeType, falling back to a ".pdf" filename for servers
     /// that mislabel the part's mimeType (seen from some bank mailers).
-    private static func findPDFAttachment(in part: MessageResponse.Part) -> (attachmentID: String, filename: String)? {
+    /// Deliberately doesn't stop at the first match (see
+    /// fetchStatementSummaries' doc comment for why a message can carry
+    /// more than one PDF where only one is the real statement).
+    private static func findPDFAttachments(in part: MessageResponse.Part) -> [(attachmentID: String, filename: String)] {
         let looksLikePDF = part.mimeType == "application/pdf"
             || (part.filename?.lowercased().hasSuffix(".pdf") ?? false)
+        var found: [(attachmentID: String, filename: String)] = []
         if looksLikePDF, let attachmentID = part.body?.attachmentId {
-            return (attachmentID, part.filename ?? "statement.pdf")
+            found.append((attachmentID, part.filename ?? "statement.pdf"))
         }
-        guard let children = part.parts else { return nil }
-        for child in children {
-            if let found = findPDFAttachment(in: child) { return found }
+        for child in part.parts ?? [] {
+            found.append(contentsOf: findPDFAttachments(in: child))
         }
-        return nil
+        return found
     }
 
     private static func get(_ url: URL, accessToken: String) async throws -> Data {

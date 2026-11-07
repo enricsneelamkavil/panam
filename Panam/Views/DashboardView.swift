@@ -15,10 +15,17 @@ fileprivate let twoLineCardContentHeight: CGFloat = 44
 /// Shared by the Upcoming Dues card and its "See All" list: unpaid,
 /// reminder-eligible occurrences that are overdue or due within the next 7
 /// days. No lower bound — an overdue dueDate is always <= the window end.
+///
+/// Requires the parent payment to still be active and not paused —
+/// Cancel/Pause (RecurringView) only delete *future* unpaid occurrences,
+/// deliberately leaving an already-overdue unpaid one alone as history, so
+/// without this check a cancelled/paused subscription's last stale
+/// occurrence would keep showing up here as if it were still due.
 fileprivate func isOverdueOrDueSoon(_ occurrence: RecurringOccurrence) -> Bool {
     guard !occurrence.isPaid,
-          let cadence = occurrence.parent?.cadence,
-          cadence.reminderEligible
+          let payment = occurrence.parent,
+          payment.isActive, !payment.isPaused,
+          payment.cadence.reminderEligible
     else { return false }
     let calendar = Calendar.current
     let todayStart = calendar.startOfDay(for: .now)

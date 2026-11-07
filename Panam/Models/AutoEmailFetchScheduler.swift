@@ -30,7 +30,14 @@ enum AutoEmailFetchScheduler {
             ?? AppSettings.autoEmailFetchEnabledDefault else { return }
         let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
         request.earliestBeginDate = nextTenPM()
-        BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
+        // submitTaskRequest(_:completionHandler:) needs iOS/macCatalyst 27+;
+        // this target's deployment target is lower, so fall back to the
+        // deprecated throwing submit(_:) on older OS versions.
+        if #available(iOS 27.0, macCatalyst 27.0, *) {
+            BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
+        } else {
+            try? BGTaskScheduler.shared.submit(request)
+        }
     }
 
     @MainActor

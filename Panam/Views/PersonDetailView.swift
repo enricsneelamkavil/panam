@@ -120,7 +120,7 @@ struct PersonDetailView: View {
                 transaction.account?.reverseTransaction(amount: transaction.amount, type: transaction.type)
                 modelContext.delete(transaction)
             }
-            modelContext.delete(entry)
+            safelyDelete(lendingEntry: entry, context: modelContext)
         }
     }
 }

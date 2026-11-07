@@ -663,11 +663,16 @@ struct DetailedDashboardView: View {
     /// before the end of the current month.
     private var unpaidCommitmentsThroughMonthEnd: Double {
         let monthEnd = currentMonthInterval.end
+        // Excludes a cancelled/paused payment's or stopped investment's
+        // last stale unpaid occurrence — see isOverdueOrDueSoon's doc
+        // comment (DashboardView.swift) for why that can otherwise linger.
         let bills = recurringOccurrences
-            .filter { !$0.isPaid && $0.dueDate < monthEnd }
+            .filter {
+                !$0.isPaid && ($0.parent?.isActive == true) && ($0.parent?.isPaused != true) && $0.dueDate < monthEnd
+            }
             .reduce(0) { $0 + $1.expectedAmount }
         let sips = investmentOccurrences
-            .filter { !$0.isContributed && $0.dueDate < monthEnd }
+            .filter { !$0.isContributed && ($0.parent?.isActive ?? false) && $0.dueDate < monthEnd }
             .reduce(0) { $0 + $1.expectedAmount }
         let emis = emiInstallments
             .filter { !$0.isPaid && $0.dueDate < monthEnd }

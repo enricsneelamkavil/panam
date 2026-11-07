@@ -80,28 +80,10 @@ struct RecurringDetailView: View {
                     }
                     .buttonStyle(.plain)
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        if !occurrence.isPaid && !occurrence.isBounced {
-                            Button {
-                                occurrence.isBounced = true
-                                occurrence.bouncedDate = .now
-                            } label: {
-                                Label("Mark as Bounced", systemImage: "xmark.circle")
-                            }
-                            .tint(.orange)
-                        } else if occurrence.isBounced {
-                            Button {
-                                occurrence.isBounced = false
-                                occurrence.bouncedDate = nil
-                            } label: {
-                                Label("Mark as Not Bounced", systemImage: "arrow.uturn.backward")
-                            }
-                            .tint(.blue)
-                        }
-                        Button(role: .destructive) {
-                            deleteOccurrence(occurrence)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
+                        occurrenceActions(for: occurrence)
+                    }
+                    .contextMenu {
+                        occurrenceActions(for: occurrence)
                     }
                 }
             }
@@ -181,6 +163,32 @@ struct RecurringDetailView: View {
         case nil:
             Image(systemName: "questionmark.circle")
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func occurrenceActions(for occurrence: RecurringOccurrence) -> some View {
+        if !occurrence.isPaid && !occurrence.isBounced {
+            Button {
+                occurrence.isBounced = true
+                occurrence.bouncedDate = .now
+            } label: {
+                Label("Mark as Bounced", systemImage: "xmark.circle")
+            }
+            .tint(.orange)
+        } else if occurrence.isBounced {
+            Button {
+                occurrence.isBounced = false
+                occurrence.bouncedDate = nil
+            } label: {
+                Label("Mark as Not Bounced", systemImage: "arrow.uturn.backward")
+            }
+            .tint(.blue)
+        }
+        Button(role: .destructive) {
+            deleteOccurrence(occurrence)
+        } label: {
+            Label("Delete", systemImage: "trash")
         }
     }
 

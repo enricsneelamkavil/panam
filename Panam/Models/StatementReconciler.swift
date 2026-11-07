@@ -94,6 +94,38 @@ struct StatementReconciliationCandidate: Identifiable {
 }
 
 enum StatementReconciler {
+    // MARK: PDF loading
+
+    /// PDFDocument(data:) returns nil outright — not a locked document —
+    /// for some password-protected PDFs (seen with HSBC's statements):
+    /// CGPDFDocument's data-provider path fails on that encryption, but
+    /// the exact same bytes open fine once backed by a file on disk
+    /// instead. Every caller that builds a PDFDocument from downloaded or
+    /// picked bytes goes through this rather than calling `PDFDocument(data:)`
+    /// directly, so a locked statement reliably surfaces as `.isLocked`
+    /// (and prompts for a password) instead of silently failing to open.
+    static func loadDocument(from data: Data) -> PDFDocument? {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("pdf")
+        guard (try? data.write(to: tempURL)) != nil else { return nil }
+        return PDFDocument(url: tempURL)
+    }
+
+    /// PDFDocument.isLocked is unreliable for some encryption variants —
+    /// seen with HSBC's statements, where it reports false (no password
+    /// needed) even though Preview/Files/Mail all correctly prompt for
+    /// one when opening the exact same file. Encrypted PDFs always carry
+    /// an `/Encrypt` entry in their trailer dictionary (PDF spec, §7.5.5),
+    /// so a raw scan for that token is a cheap, independent cross-check
+    /// against `.isLocked` lying — callers should treat the document as
+    /// needing a password if either signal says so, not just `.isLocked`
+    /// alone, or a case like this silently "succeeds" with garbage/empty
+    /// extracted text instead of ever prompting.
+    static func requiresPassword(_ document: PDFDocument, data: Data) -> Bool {
+        document.isLocked || data.range(of: Data("/Encrypt".utf8)) != nil
+    }
+
     // MARK: PDF text extraction
 
     /// PDFKit's PDFPage.string only recovers text for text-based PDFs — a
@@ -337,7 +369,7 @@ enum StatementReconciler {
 
             let chunkEntries = await extractLineItemsWithRetry(chunk: chunk, instructions: instructions)
 
-            // Three independent gates before a row counts as real:
+            // Four independent gates before a row counts as real:
             //  1. The model's own "is this actually a transaction" gate —
             //     keeps fee-schedule/interest-table/reward-summary/T&Cs/
             //     illustration rows out even when a chunk mixes them with
@@ -355,11 +387,17 @@ enum StatementReconciler {
             //     doesn't catch it) but that's actually a statement's own
             //     running-total sidebar line flattened onto a transaction
             //     date by the page's column layout, not a real charge.
-            // All three discard before reconciliation, not just before
+            //  4. looksLikeFeeScheduleEntry — a third deterministic backstop
+            //     for a bank's own Key Fact Statement/Schedule of Charges
+            //     tariff table (a generic fee type next to its standard
+            //     rate), which also has a real printed amount and so
+            //     clears gate 2 too.
+            // All four discard before reconciliation, not just before
             // display, so a false/invented/mislabeled row never counts
             // toward matched/unmatched.
             let genuineEntries = chunkEntries.filter {
-                $0.isGenuineTransaction && amountAppearsInSource($0, chunk: chunk) && !looksLikeSummaryLabel($0)
+                $0.isGenuineTransaction && amountAppearsInSource($0, chunk: chunk)
+                    && !looksLikeSummaryLabel($0) && !looksLikeFeeScheduleEntry($0)
             }
             appendDeduping(genuineEntries, to: &allEntries)
         }
@@ -465,6 +503,16 @@ enum StatementReconciler {
             "computer generated statement", "system generated statement",
             "does not require a signature", "please do not reply to this",
             "registered office", "corporate office",
+            // HSBC's own "Key Fact Statement" / Schedule of Charges —
+            // a reference tariff table (generic fee types and their
+            // standard rates, e.g. "Instalment handling fee ₹7") that
+            // reads exactly like a transaction table (a number, a label,
+            // an amount) but isn't one. Same whack-a-mole as the
+            // illustration markers above: this table doesn't always share
+            // a chunk with its own header, so looksLikeFeeScheduleEntry
+            // below is the real backstop — these just skip the whole
+            // chunk on the rarer occasion the header is close enough.
+            "key fact statement", "schedule of charges", "schedule of fees",
         ]
         // Matched as a shared stem, not a fixed phrase — real statements
         // spell this "Grievance Redressal Officer," "Grievances
@@ -559,6 +607,37 @@ enum StatementReconciler {
         return summaryLabelMarkers.contains { lowercased.hasPrefix($0) }
     }
 
+    /// A bank's own "Key Fact Statement"/Schedule of Charges is a tariff
+    /// table — generic fee *types* paired with their standard rate (e.g.
+    /// "Instalment handling fee ₹7") — not a transaction history, but it
+    /// reads exactly like one: a label next to an amount, often near a
+    /// numbered list the model has already stripped the number from.
+    /// Real-world testing against an HSBC statement showed these slipping
+    /// through both looksLikeNonTransactionSection (the table doesn't
+    /// always share a chunk with its own "Key Fact Statement"/"Schedule
+    /// of Charges" header) and the model's own isGenuineTransaction
+    /// judgment, each invented a plausible but wrong date for a fee type
+    /// that was never actually charged. Checked as a full-string match,
+    /// not hasPrefix/contains like summaryLabelMarkers — these are
+    /// standalone generic fee names with nothing else in the description,
+    /// whereas a genuine one-time fee is normally paired with specifics
+    /// (a merchant, a reference number) this list must not reject.
+    private static let feeScheduleEntryMarkers: Set<String> = [
+        "instalment handling fee", "installment handling fee",
+        "instalment processing fee", "installment processing fee",
+        "return cheque charges", "return cheque charge",
+        "insurance premium", "rental and related payments",
+        "currency conversion charge", "currency conversion fee",
+        "cash advance fee", "cash advance charges",
+        "card replacement fee", "duplicate statement fee",
+        "late payment charges", "over limit fee", "overlimit fee",
+    ]
+
+    private static func looksLikeFeeScheduleEntry(_ entry: StatementLineItem) -> Bool {
+        let trimmed = entry.description.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return feeScheduleEntryMarkers.contains(trimmed)
+    }
+
     /// Splits `text` into whole-line chunks of at most `maxCharacters`,
     /// each (after the first) opening with the previous chunk's trailing
     /// `overlapCharacters` worth of lines repeated verbatim — chosen over a
@@ -612,14 +691,19 @@ enum StatementReconciler {
             let session = LanguageModelSession(instructions: instructions)
             let response = try await session.respond(to: chunk, generating: StatementExtraction.self)
             return response.content.entries
-        } catch LanguageModelError.contextSizeExceeded(_) {
-            guard chunk.count > minSplittableCharacters else { return [] }
-            var entries: [StatementLineItem] = []
-            for half in splitInHalf(chunk) {
-                entries.append(contentsOf: await extractLineItemsWithRetry(chunk: half, instructions: instructions))
-            }
-            return entries
         } catch {
+            // LanguageModelError itself only exists from iOS 27/macOS 26 —
+            // gated here rather than as a typed catch clause so this file
+            // still compiles against this target's lower deployment target
+            // (needed for the Mac Catalyst destination).
+            if #available(iOS 27.0, macOS 26.0, *), case LanguageModelError.contextSizeExceeded = error {
+                guard chunk.count > minSplittableCharacters else { return [] }
+                var entries: [StatementLineItem] = []
+                for half in splitInHalf(chunk) {
+                    entries.append(contentsOf: await extractLineItemsWithRetry(chunk: half, instructions: instructions))
+                }
+                return entries
+            }
             return []
         }
     }

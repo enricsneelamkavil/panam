@@ -9,12 +9,23 @@ struct FutureView: View {
         let now = Date.now
         let cutoff = Calendar.current.date(byAdding: .year, value: 1, to: now) ?? now
 
+        // Both filters require the parent template to still be active (and,
+        // for recurring payments, not paused) — Cancel/Pause only delete
+        // *future* unpaid occurrences, leaving an already-overdue unpaid one
+        // alone as history, so without this check a cancelled/paused
+        // subscription or stopped SIP would still show up as upcoming.
         let recurring = recurringOccurrences
-            .filter { !$0.isPaid && ($0.parent?.cadence.reminderEligible ?? false) && $0.dueDate <= cutoff }
+            .filter {
+                !$0.isPaid && ($0.parent?.isActive == true) && ($0.parent?.isPaused != true)
+                    && ($0.parent?.cadence.reminderEligible ?? false) && $0.dueDate <= cutoff
+            }
             .map { FutureItem(name: $0.parent?.name ?? "Recurring", amount: $0.expectedAmount, dueDate: $0.dueDate, isInvestment: false) }
 
         let investments = investmentOccurrences
-            .filter { !$0.isContributed && ($0.parent?.cadence?.reminderEligible ?? true) && $0.dueDate <= cutoff }
+            .filter {
+                !$0.isContributed && ($0.parent?.isActive ?? false)
+                    && ($0.parent?.cadence?.reminderEligible ?? true) && $0.dueDate <= cutoff
+            }
             .map { FutureItem(name: $0.parent?.name ?? "Investment", amount: $0.expectedAmount, dueDate: $0.dueDate, isInvestment: true) }
 
         return (recurring + investments).sorted { $0.dueDate < $1.dueDate }

@@ -28,11 +28,11 @@ extension InvestmentOccurrence {
     /// the linked expense Transaction against the parent investment's account
     /// with the preset "Investment" category, and applies the balance
     /// adjustment. Same pattern as RecurringOccurrence.markPaid.
-    func markContributed(actualAmount: Double, context: ModelContext) {
+    func markContributed(actualAmount: Double, on date: Date = .now, context: ModelContext) {
         guard let investment = parent else { return }
 
         isContributed = true
-        contributedDate = .now
+        contributedDate = date
         self.actualAmount = actualAmount
 
         let descriptor = FetchDescriptor<Category>(
@@ -42,7 +42,7 @@ extension InvestmentOccurrence {
 
         let transaction = Transaction(
             amount: actualAmount,
-            date: .now,
+            date: date,
             note: investment.name,
             type: .expense,
             account: investment.account,

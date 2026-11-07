@@ -47,6 +47,7 @@ struct PanamApp: App {
     @State private var emailFetchCoordinator = EmailFetchCoordinator.shared
     @State private var tabNavigation = TabNavigationState()
     @State private var backgroundedAt: Date?
+    @State private var restoreState = RestoreState.shared
 
     @AppStorage(AppSettings.biometricLockEnabledKey)
     private var biometricLockEnabled = AppSettings.biometricLockEnabledDefault
@@ -79,6 +80,8 @@ struct PanamApp: App {
         BackupIDBackfill.runIfNeeded(context: sharedModelContainer.mainContext)
         TransactionOrphanCleanup.runIfNeeded(context: sharedModelContainer.mainContext)
         AccountOrphanCleanup.runIfNeeded(context: sharedModelContainer.mainContext)
+        PersonOrphanCleanup.runIfNeeded(context: sharedModelContainer.mainContext)
+        LendingEntryOrphanCleanup.runIfNeeded(context: sharedModelContainer.mainContext)
 
         // Registration must happen unconditionally, before launch finishes,
         // regardless of whether auto-backup is currently toggled on —
@@ -124,7 +127,20 @@ struct PanamApp: App {
                         // Always mounted, even while locked — the lock screen is a
                         // pure overlay so switching tabs/scroll position isn't lost
                         // each time the app locks and unlocks.
-                        ContentView()
+                        if restoreState.isRestoring {
+                            // Unmounts every view holding live SwiftData
+                            // models while a backup restore deletes and
+                            // repopulates the store — see
+                            // DriveBackupManager.restore.
+                            VStack(spacing: 12) {
+                                ProgressView()
+                                Text("Restoring backup…")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            ContentView()
+                        }
 
                         if biometricLockEnabled && !authState.isUnlocked {
                             AppLockView(authState: authState)

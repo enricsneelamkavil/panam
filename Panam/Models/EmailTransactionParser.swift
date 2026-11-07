@@ -120,11 +120,13 @@ enum EmailTransactionParser {
                 let session = LanguageModelSession(instructions: instructions)
                 let response = try await session.respond(to: emailBody, generating: ParsedTransactionBatch.self)
                 return response.content.entries.filter(\.isGenuineTransaction)
-            } catch let error as LanguageModelError {
-                if let fallback = fallbackIfSafetyRefusal(error, emailBody: emailBody, subject: subject) {
+            } catch {
+                if let fallback = fallbackWhenModelUnusable(emailBody: emailBody, subject: subject) {
                     return [fallback]
                 }
-                throw error
+                throw EmailParsingError.modelUnavailable(
+                    "Apple Intelligence couldn't read this email, and no amount/date could be found automatically. Try again, or enter this transaction manually."
+                )
             }
         }
 
@@ -157,71 +159,65 @@ enum EmailTransactionParser {
             let session = LanguageModelSession(instructions: instructions)
             let response = try await session.respond(to: chunk, generating: ParsedTransactionBatch.self)
             return response.content.entries
-        } catch LanguageModelError.contextSizeExceeded(_) {
-            guard chunk.count > StatementReconciler.minSplittableCharacters else { return [] }
-            var entries: [ParsedTransaction] = []
-            for half in StatementReconciler.splitInHalf(chunk) {
-                entries.append(contentsOf: await parseWithRetry(chunk: half, instructions: instructions, subject: subject))
+        } catch {
+            // LanguageModelError itself only exists from iOS 27/macOS 26 —
+            // gated here rather than as a typed catch clause so this file
+            // still compiles against this target's lower deployment target
+            // (needed for the Mac Catalyst destination).
+            if #available(iOS 27.0, macOS 26.0, *), case LanguageModelError.contextSizeExceeded = error {
+                guard chunk.count > StatementReconciler.minSplittableCharacters else { return [] }
+                var entries: [ParsedTransaction] = []
+                for half in StatementReconciler.splitInHalf(chunk) {
+                    entries.append(contentsOf: await parseWithRetry(chunk: half, instructions: instructions, subject: subject))
+                }
+                return entries
             }
-            return entries
-        } catch let error as LanguageModelError {
-            // Same safety-refusal fallback as the single-chunk path (see
-            // fallbackIfSafetyRefusal's doc comment) — a guardrail-refused
-            // chunk would otherwise just vanish into this function's
-            // ordinary swallow-everything-else `catch` below, silently
-            // dropping a real transaction from a digest email instead of
-            // recovering it deterministically.
-            if let fallback = fallbackIfSafetyRefusal(error, emailBody: chunk, subject: subject) {
+            // Same fallback as the single-chunk path (see
+            // fallbackWhenModelUnusable's doc comment) — a chunk the model
+            // couldn't handle would otherwise just vanish into this
+            // function's ordinary swallow-everything-else behavior,
+            // silently dropping a real transaction from a digest email
+            // instead of recovering it deterministically.
+            if let fallback = fallbackWhenModelUnusable(emailBody: chunk, subject: subject) {
                 return [fallback]
             }
-            return []
-        } catch {
             return []
         }
     }
 
-    /// Recovers from the on-device model refusing to generate anything at
-    /// all for safety reasons — LanguageModelError.guardrailViolation or
-    /// .refusal, both surfaced to the user as "Detected content likely to
-    /// be unsafe" — by falling back to DeterministicEmailParser's regex/
-    /// NSDataDetector extraction instead of losing the email entirely.
+    /// Recovers from the on-device model failing to produce a usable
+    /// response at all — for any reason — by falling back to
+    /// DeterministicEmailParser's regex/NSDataDetector extraction instead
+    /// of losing the email entirely.
     ///
-    /// Real-world testing against actual ICICI, HDFC, and RBL alert emails
-    /// showed the on-device safety guardrail refusing every one of them —
-    /// not because of any one excisable phrase (a fraud-report footer, a
-    /// phone number, a masked card number, and even the bare transaction
-    /// sentence alone all independently triggered it in isolation testing)
-    /// but, best guess, because the generic "<card> has been used for a
-    /// transaction of <amount>" notification phrasing real bank alerts use
-    /// is indistinguishable to the classifier from a phishing message
-    /// impersonating a bank. That means no amount of trimming the input
-    /// text reliably avoids the refusal — the trigger looks to be the
-    /// genuine transaction sentence itself, not anything around it — so
-    /// recovering the transaction has to happen on the Swift side instead
-    /// of by further prompting the model.
+    /// This used to only trigger for `LanguageModelError.guardrailViolation`/
+    /// `.refusal`, matched via `catch let error as LanguageModelError` —
+    /// real-world testing against actual ICICI, HDFC, and RBL alert
+    /// emails had shown the on-device safety guardrail refusing every one
+    /// of them. That narrower check turned out to be unreachable in
+    /// practice: confirmed by direct testing that `session.respond(...)`
+    /// failures — even for a trivial, content-free prompt with no schema
+    /// at all — surface as a plain bridged `NSError` in the
+    /// `FoundationModels.LanguageModelError` domain, not as the typed
+    /// Swift `LanguageModelError` enum (`error is LanguageModelError`
+    /// evaluates to `false`), so `catch let error as LanguageModelError`
+    /// never matched and this fallback never ran, regardless of why the
+    /// model failed. Catching every error here instead — not just the two
+    /// safety-refusal cases — is what actually reaches this fallback.
     ///
-    /// Deliberately only intercepts these two specific safety-refusal
-    /// cases, never any other LanguageModelError (a real parse failure like
-    /// .decodingFailure or .unsupportedGuide still throws straight out to
-    /// the caller exactly as before) — DeterministicEmailParser is a
-    /// narrower, dumber extractor than the model, so reaching for it for
-    /// anything other than "the model point-blank refused to even try"
-    /// would trade the model's real extraction for a worse one.
+    /// Deliberately doesn't inspect *why* the model failed anymore, since
+    /// that signal isn't reliably available: DeterministicEmailParser is a
+    /// narrower, dumber extractor than the model, but with the model's own
+    /// failure mode this opaque, there's no real extraction left to
+    /// protect by being choosier about when to fall back.
     ///
-    /// Returns nil (letting the original error propagate) when
+    /// Returns nil (leaving the caller to report a genuine failure) when
     /// DeterministicEmailParser itself can't confidently find both an
     /// amount and a date — the caller still needs to see a genuine
     /// failure state in that case (EmailFetchCoordinator's existing
     /// parseError candidate), never a silently empty result.
-    private static func fallbackIfSafetyRefusal(
-        _ error: LanguageModelError, emailBody: String, subject: String
-    ) -> ParsedTransaction? {
-        switch error {
-        case .guardrailViolation, .refusal:
-            return DeterministicEmailParser.extract(emailBody: emailBody, subject: subject)
-        default:
-            return nil
-        }
+    private static func fallbackWhenModelUnusable(emailBody: String, subject: String) -> ParsedTransaction? {
+        DeterministicEmailParser.extract(emailBody: emailBody, subject: subject)
     }
 
     /// How far back to look for an overlap-caused repeat when merging a

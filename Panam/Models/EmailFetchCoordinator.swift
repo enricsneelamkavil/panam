@@ -337,9 +337,24 @@ final class EmailFetchCoordinator {
 
             for summary in summaries {
                 guard !Task.isCancelled else { return }
-                guard let data = try? await GmailFetcher.downloadAttachment(
-                    messageID: summary.id, attachmentID: summary.attachmentID
-                ), let document = PDFDocument(data: data) else {
+                let data: Data
+                do {
+                    data = try await GmailFetcher.downloadAttachment(
+                        messageID: summary.messageID, attachmentID: summary.attachmentID
+                    )
+                } catch {
+                    // Surfaces the real failure (e.g. a truncated download,
+                    // see GmailFetchError.attachmentIncomplete) instead of
+                    // a generic message, so a corrupt-but-still-PDF-shaped
+                    // download is distinguishable from an actually unreadable file.
+                    fetchedEmails.append(FetchedStatementEmail(
+                        summary: summary, document: nil,
+                        status: .failed(error.localizedDescription)
+                    ))
+                    processedCount += 1
+                    continue
+                }
+                guard let document = StatementReconciler.loadDocument(from: data) else {
                     fetchedEmails.append(FetchedStatementEmail(
                         summary: summary, document: nil,
                         status: .failed("Couldn't read this attachment as a PDF.")
@@ -347,12 +362,16 @@ final class EmailFetchCoordinator {
                     processedCount += 1
                     continue
                 }
-                if document.isLocked {
-                    _ = StatementReconciler.unlockWithSavedPassword(document, accounts: accounts)
-                }
+                // requiresPassword's raw /Encrypt scan stays true even after a
+                // correct unlock (it's checking the static bytes, not runtime
+                // state), so success has to come from unlockWithSavedPassword's
+                // own return value, not from re-running that check afterward.
+                let needsPassword = StatementReconciler.requiresPassword(document, data: data)
+                let unlockedWithSavedPassword = needsPassword
+                    && StatementReconciler.unlockWithSavedPassword(document, accounts: accounts) != nil
                 fetchedEmails.append(FetchedStatementEmail(
                     summary: summary, document: document,
-                    status: document.isLocked ? .locked : .unlocked
+                    status: (needsPassword && !unlockedWithSavedPassword) ? .locked : .unlocked
                 ))
                 processedCount += 1
             }
@@ -515,9 +534,20 @@ final class EmailFetchCoordinator {
 
             for summary in summaries {
                 guard !Task.isCancelled else { return }
-                guard let data = try? await GmailFetcher.downloadAttachment(
-                    messageID: summary.id, attachmentID: summary.attachmentID
-                ), let document = PDFDocument(data: data) else {
+                let data: Data
+                do {
+                    data = try await GmailFetcher.downloadAttachment(
+                        messageID: summary.messageID, attachmentID: summary.attachmentID
+                    )
+                } catch {
+                    fetchedDematEmails.append(FetchedStatementEmail(
+                        summary: summary, document: nil,
+                        status: .failed(error.localizedDescription)
+                    ))
+                    processedCount += 1
+                    continue
+                }
+                guard let document = StatementReconciler.loadDocument(from: data) else {
                     fetchedDematEmails.append(FetchedStatementEmail(
                         summary: summary, document: nil,
                         status: .failed("Couldn't read this attachment as a PDF.")
@@ -527,12 +557,17 @@ final class EmailFetchCoordinator {
                 }
                 // Keyed by sender rather than an Account's last-4 — see
                 // KeychainStore's Demat statement PDF passwords section.
-                if document.isLocked, let savedPassword = KeychainStore.dematPassword(forSender: summary.from) {
-                    _ = document.unlock(withPassword: savedPassword)
+                // See the credit-card loop above for why success has to be
+                // tracked from unlock(withPassword:)'s own return value
+                // rather than re-checking requiresPassword afterward.
+                let needsPassword = StatementReconciler.requiresPassword(document, data: data)
+                var unlockedWithSavedPassword = false
+                if needsPassword, let savedPassword = KeychainStore.dematPassword(forSender: summary.from) {
+                    unlockedWithSavedPassword = document.unlock(withPassword: savedPassword)
                 }
                 fetchedDematEmails.append(FetchedStatementEmail(
                     summary: summary, document: document,
-                    status: document.isLocked ? .locked : .unlocked
+                    status: (needsPassword && !unlockedWithSavedPassword) ? .locked : .unlocked
                 ))
                 processedCount += 1
             }

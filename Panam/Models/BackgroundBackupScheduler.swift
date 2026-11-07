@@ -55,7 +55,14 @@ enum BackgroundBackupScheduler {
 
         let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
         request.earliestBeginDate = nextOccurrence(ofHour: hour)
-        BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
+        // submitTaskRequest(_:completionHandler:) needs iOS/macCatalyst 27+;
+        // this target's deployment target is lower, so fall back to the
+        // deprecated throwing submit(_:) on older OS versions.
+        if #available(iOS 27.0, macCatalyst 27.0, *) {
+            BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
+        } else {
+            try? BGTaskScheduler.shared.submit(request)
+        }
     }
 
     /// The next future date/time at the given hour — today if that hour

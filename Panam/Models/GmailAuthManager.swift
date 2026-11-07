@@ -53,6 +53,13 @@ final class GmailAuthManager {
                 "https://www.googleapis.com/auth/drive.appdata",
             ]
         ) { [weak self] result, error in
+            if let error {
+                // TEMPORARY diagnostic — remove once the Mac Catalyst
+                // sign-in failure is root-caused. The UI only ever shows a
+                // generic "Sign-in failed" message, which discards the
+                // actual GIDSignIn/NSError reason.
+                print("GmailAuthManager: sign-in failed — \(error)")
+            }
             self?.signedInEmail = result?.user.profile?.email
             completion?(result != nil && error == nil)
         }

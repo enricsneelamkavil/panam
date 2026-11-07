@@ -142,30 +142,10 @@ struct InvestmentDetailView: View {
                         }
                         .buttonStyle(.plain)
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            if !occurrence.isContributed && !occurrence.isBounced {
-                                Button {
-                                    occurrence.isBounced = true
-                                    occurrence.bouncedDate = .now
-                                } label: {
-                                    Label("Mark as Bounced", systemImage: "xmark.circle")
-                                }
-                                .tint(.orange)
-                            } else if occurrence.isBounced {
-                                Button {
-                                    occurrence.isBounced = false
-                                    occurrence.bouncedDate = nil
-                                } label: {
-                                    Label("Mark as Not Bounced", systemImage: "arrow.uturn.backward")
-                                }
-                                .tint(.blue)
-                            }
-                            if occurrence.isContributed {
-                                Button(role: .destructive) {
-                                    markUnpaid(occurrence)
-                                } label: {
-                                    Label("Mark as Unpaid", systemImage: "arrow.uturn.backward")
-                                }
-                            }
+                            occurrenceActions(for: occurrence)
+                        }
+                        .contextMenu {
+                            occurrenceActions(for: occurrence)
                         }
                     }
                 }
@@ -216,6 +196,34 @@ struct InvestmentDetailView: View {
             } else {
                 MarkContributedView(occurrence: occurrence)
                     .presentationDetents([.medium])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func occurrenceActions(for occurrence: InvestmentOccurrence) -> some View {
+        if !occurrence.isContributed && !occurrence.isBounced {
+            Button {
+                occurrence.isBounced = true
+                occurrence.bouncedDate = .now
+            } label: {
+                Label("Mark as Bounced", systemImage: "xmark.circle")
+            }
+            .tint(.orange)
+        } else if occurrence.isBounced {
+            Button {
+                occurrence.isBounced = false
+                occurrence.bouncedDate = nil
+            } label: {
+                Label("Mark as Not Bounced", systemImage: "arrow.uturn.backward")
+            }
+            .tint(.blue)
+        }
+        if occurrence.isContributed {
+            Button(role: .destructive) {
+                markUnpaid(occurrence)
+            } label: {
+                Label("Mark as Unpaid", systemImage: "arrow.uturn.backward")
             }
         }
     }

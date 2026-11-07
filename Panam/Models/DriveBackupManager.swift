@@ -41,6 +41,15 @@ enum DriveBackupError: LocalizedError {
 // MoneyEvent is deliberately not mirrored here: it's a derived read-mirror
 // that DriveBackupManager.restore(context:) regenerates via the existing
 // MoneyEventMigration logic instead of backing it up directly.
+//
+// `settings` is the one field here that isn't a SwiftData model mirror at
+// all — it's a snapshot of the @AppStorage/UserDefaults-backed lists
+// (Gmail sender terms for Transaction/Statement/Demat Mails, the known UPI
+// apps list) that every other screen reads via @AppStorage. Those never
+// lived in SwiftData, so without this they'd silently vanish on restore —
+// transactions/accounts/people would all come back, but every sender term
+// and custom UPI app name someone added would be gone, with no error to
+// signal it. See SettingsBackup.
 
 /// Safely reads a possibly-dangling Transaction relationship's backupID.
 /// TransactionOrphanCleanup should mean this never actually finds a stale
@@ -76,6 +85,32 @@ nonisolated struct BackupPayload: Codable {
     var splitAllocations: [SplitAllocationBackup]
     var loans: [LoanBackup]
     var loanInstallments: [LoanInstallmentBackup]
+    /// Optional purely so a backup JSON written before this field existed
+    /// still decodes — Codable's synthesized init leaves a missing key as
+    /// nil for an Optional property instead of failing the whole decode.
+    /// restore(context:) treats a nil here as "nothing to restore," never
+    /// as an error.
+    var settings: SettingsBackup?
+}
+
+/// Snapshot of the @AppStorage-backed, UserDefaults-only lists that aren't
+/// part of SwiftData at all — see BackupPayload's doc comment. Stored as
+/// the same newline-joined raw strings AppSettings itself uses, so restore
+/// writes straight back into UserDefaults under the same keys without
+/// needing to re-split/re-join anything.
+nonisolated struct SettingsBackup: Codable {
+    var gmailSenderTerms: String
+    var statementSenderTerms: String
+    var dematSenderTerms: String
+    var knownUPIApps: String
+
+    init() {
+        let defaults = UserDefaults.standard
+        gmailSenderTerms = defaults.string(forKey: AppSettings.gmailSenderTermsKey) ?? AppSettings.gmailSenderTermsDefault
+        statementSenderTerms = defaults.string(forKey: AppSettings.statementSenderTermsKey) ?? AppSettings.statementSenderTermsDefault
+        dematSenderTerms = defaults.string(forKey: AppSettings.dematSenderTermsKey) ?? AppSettings.dematSenderTermsDefault
+        knownUPIApps = defaults.string(forKey: AppSettings.knownUPIAppsKey) ?? AppSettings.knownUPIAppsDefault
+    }
 }
 
 nonisolated struct AccountBackup: Codable {
@@ -444,6 +479,16 @@ nonisolated struct LoanInstallmentBackup: Codable {
     }
 }
 
+// MARK: - RestoreState
+
+/// App-wide flag set while a restore is replacing all local data, so the
+/// root view can unmount every view holding live SwiftData models.
+@Observable
+final class RestoreState {
+    static let shared = RestoreState()
+    var isRestoring = false
+}
+
 // MARK: - DriveBackupManager
 
 /// Exports all app data (everything except MoneyEvent — see BackupPayload)
@@ -512,6 +557,17 @@ final class DriveBackupManager {
             }
             let data = try await Self.downloadFile(fileID: fileID, accessToken: token)
             let payload = try Self.decode(data)
+
+            // Apply deletes every record, which invalidates the model
+            // instances that live @Query views still hold — reading any
+            // attribute off one (e.g. Transaction.type) is a fatal error.
+            // So unmount the whole UI first (PanamApp swaps ContentView for
+            // a spinner while this is set) and give SwiftUI time to tear
+            // the old views down before touching the store.
+            RestoreState.shared.isRestoring = true
+            defer { RestoreState.shared.isRestoring = false }
+            try? await Task.sleep(for: .milliseconds(400))
+
             try Self.apply(payload, context: context)
         } catch {
             errorMessage = error.localizedDescription
@@ -559,7 +615,8 @@ final class DriveBackupManager {
             cardPayments: cardPayments.map { CardPaymentBackup($0, validTransactionIDs: validTransactionIDs) },
             splitAllocations: splitAllocations.map { SplitAllocationBackup($0, validTransactionIDs: validTransactionIDs) },
             loans: loans.map(LoanBackup.init),
-            loanInstallments: loanInstallments.map { LoanInstallmentBackup($0, validTransactionIDs: validTransactionIDs) }
+            loanInstallments: loanInstallments.map { LoanInstallmentBackup($0, validTransactionIDs: validTransactionIDs) },
+            settings: SettingsBackup()
         )
     }
 
@@ -806,6 +863,21 @@ final class DriveBackupManager {
         MoneyEventMigration.resetForRestore()
         MoneyEventMigration.runOneTimeMigration(context: context)
         MoneyEventMigration.runSourceTransactionBackfillIfNeeded(context: context)
+
+        // Not SwiftData — restored directly into UserDefaults under the
+        // same keys AppSettings/@AppStorage already read/write, so every
+        // screen (Email Import's sender-term lists, UPIAppsView's known-
+        // apps list) picks the restored values up immediately on next
+        // read, same as if the user had typed them in themselves. nil only
+        // for a backup written before SettingsBackup existed — see
+        // BackupPayload.settings' doc comment.
+        if let settings = payload.settings {
+            let defaults = UserDefaults.standard
+            defaults.set(settings.gmailSenderTerms, forKey: AppSettings.gmailSenderTermsKey)
+            defaults.set(settings.statementSenderTerms, forKey: AppSettings.statementSenderTermsKey)
+            defaults.set(settings.dematSenderTerms, forKey: AppSettings.dematSenderTermsKey)
+            defaults.set(settings.knownUPIApps, forKey: AppSettings.knownUPIAppsKey)
+        }
     }
 
     /// Deletes every current record of every backed-up type, plus

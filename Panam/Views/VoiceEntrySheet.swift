@@ -7,6 +7,7 @@ import SwiftUI
 import SwiftData
 import Speech
 import AVFoundation
+import AVFAudio
 
 /// Captures speech, live-transcribes it, and hands the transcript to the
 /// on-device model for parsing into transaction fields.
@@ -164,16 +165,25 @@ struct VoiceEntrySheet: View {
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         inputNode.removeTap(onBus: 0)
-        try inputNode.installAudioTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             if let pcmBuffer = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: AVAudioFrameCount(buffer.frameCapacity)) {
                 pcmBuffer.frameLength = AVAudioFrameCount(buffer.frameLength)
-                buffer.withUnsafeAudioBufferList { srcList in
-                    let dstList = pcmBuffer.mutableAudioBufferList
-                    let srcPointer = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: srcList))
-                    let dstPointer = UnsafeMutableAudioBufferListPointer(dstList)
-                    for i in 0..<srcPointer.count {
-                        if let srcData = srcPointer[i].mData, let dstData = dstPointer[i].mData {
-                            dstData.copyMemory(from: srcData, byteCount: Int(srcPointer[i].mDataByteSize))
+                // Uses the long-standing audioBufferList/mutableAudioBufferList
+                // pointer properties plus plain C-struct pointer arithmetic,
+                // rather than withUnsafeAudioBufferList + UnsafeMutableAudioBufferListPointer
+                // (both iOS 27+ only, and unavailable under Mac Catalyst).
+                let srcList = buffer.audioBufferList
+                let dstList = pcmBuffer.mutableAudioBufferList
+                let count = Int(srcList.pointee.mNumberBuffers)
+                let mutableSrcList = UnsafeMutablePointer(mutating: srcList)
+                withUnsafeMutablePointer(to: &mutableSrcList.pointee.mBuffers) { srcBuffersPtr in
+                    withUnsafeMutablePointer(to: &dstList.pointee.mBuffers) { dstBuffersPtr in
+                        for i in 0..<count {
+                            let srcBuf = srcBuffersPtr[i]
+                            let dstBuf = dstBuffersPtr[i]
+                            if let srcData = srcBuf.mData, let dstData = dstBuf.mData {
+                                dstData.copyMemory(from: srcData, byteCount: Int(srcBuf.mDataByteSize))
+                            }
                         }
                     }
                 }

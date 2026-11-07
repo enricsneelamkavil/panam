@@ -26,8 +26,13 @@ struct AddCardPaymentView: View {
     @State private var date: Date = .now
     @State private var note = ""
 
+    /// Excludes the card itself (already gated by `type: CardPaymentType`
+    /// requiring a *different* account to pay from) and every other
+    /// credit card — a credit card bill can't be settled by charging it
+    /// to another credit card, so none belong in "Pay From" regardless of
+    /// which card is being paid off.
     private var sourceCandidates: [Account] {
-        accounts.filter { $0 !== card }
+        accounts.filter { $0 !== card && $0.type != .creditCard }
     }
 
     private var canSave: Bool {

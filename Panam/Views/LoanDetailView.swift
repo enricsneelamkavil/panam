@@ -70,16 +70,17 @@ struct LoanDetailView: View {
         }
     }
 
-    private func loanEMICategory() -> Category? {
+    /// Same preset category AddLendingEntryView uses for every lending
+    /// money movement — a loan EMI repayment is money going out against a
+    /// debt the same way repaying a person you borrowed from is, so it's
+    /// grouped under the one category rather than its own separate
+    /// "Loan EMI" category. Always present (CategorySeeder seeds it on
+    /// first launch), so no creation fallback is needed here.
+    private func lentMoneyCategory() -> Category? {
         let descriptor = FetchDescriptor<Category>(
-            predicate: #Predicate { $0.name == "Loan EMI" }
+            predicate: #Predicate { $0.name == "Lent Money" }
         )
-        if let existing = try? modelContext.fetch(descriptor).first {
-            return existing
-        }
-        let category = Category(name: "Loan EMI", icon: "banknote", isPreset: true)
-        modelContext.insert(category)
-        return category
+        return try? modelContext.fetch(descriptor).first
     }
 
     private func markInstallmentPaid(_ installment: LoanInstallment, actual: Double) {
@@ -95,7 +96,7 @@ struct LoanDetailView: View {
             note: note,
             type: .expense,
             account: loan.account,
-            category: loanEMICategory()
+            category: lentMoneyCategory()
         )
         modelContext.insert(transaction)
         installment.linkedTransaction = transaction

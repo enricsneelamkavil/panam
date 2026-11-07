@@ -365,14 +365,19 @@ enum DematHoldingExtractor {
             let session = LanguageModelSession(instructions: instructions)
             let response = try await session.respond(to: chunk, generating: DematHoldingExtraction.self)
             return response.content.holdings
-        } catch LanguageModelError.contextSizeExceeded(_) {
-            guard chunk.count > StatementReconciler.minSplittableCharacters else { return [] }
-            var holdings: [DematHolding] = []
-            for half in StatementReconciler.splitInHalf(chunk) {
-                holdings.append(contentsOf: await extractHoldingsWithRetry(chunk: half))
-            }
-            return holdings
         } catch {
+            // LanguageModelError itself only exists from iOS 27/macOS 26 —
+            // gated here rather than as a typed catch clause so this file
+            // still compiles against this target's lower deployment target
+            // (needed for the Mac Catalyst destination).
+            if #available(iOS 27.0, macOS 26.0, *), case LanguageModelError.contextSizeExceeded = error {
+                guard chunk.count > StatementReconciler.minSplittableCharacters else { return [] }
+                var holdings: [DematHolding] = []
+                for half in StatementReconciler.splitInHalf(chunk) {
+                    holdings.append(contentsOf: await extractHoldingsWithRetry(chunk: half))
+                }
+                return holdings
+            }
             return []
         }
     }

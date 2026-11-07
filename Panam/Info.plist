@@ -2,6 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>enric.Plush.autoBackup</string>
+		<string>enric.Plush.autoEmailFetch</string>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -12,16 +17,6 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
-	<key>CFBundleVersion</key>
-	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<key>NSFaceIDUsageDescription</key>
-	<string>Panam uses Face ID to securely unlock the app.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Panam uses the microphone to let you add entries by voice.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Panam uses speech recognition to transcribe your voice entries.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>Panam uses the camera to photograph receipts for scanning.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -31,15 +26,16 @@
 			</array>
 		</dict>
 	</array>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>fetch</string>
-	</array>
-	<key>BGTaskSchedulerPermittedIdentifiers</key>
-	<array>
-			<string>enric.Plush.autoBackup</string>
-			<string>enric.Plush.autoEmailFetch</string>
-	</array>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Panam uses the camera to photograph receipts for scanning.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Panam uses Face ID to securely unlock the app.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Panam uses the microphone to let you add entries by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Panam uses speech recognition to transcribe your voice entries.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -47,6 +43,10 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

@@ -752,21 +752,22 @@ private struct StatementMailsSheet: View {
             coordinator.reportManualStatementError("Couldn't read that file.")
             return
         }
-        guard let document = PDFDocument(data: data) else {
+        guard let document = StatementReconciler.loadDocument(from: data) else {
             coordinator.reportManualStatementError(StatementReconcilerError.pdfUnreadable.errorDescription ?? "Couldn't open that file as a PDF.")
             return
         }
-        handle(document)
+        handle(document, data: data)
     }
 
-    /// PDFDocument.isLocked is true for a password-protected PDF — checked
-    /// here, once, before extraction. If any account has a Keychain-saved
-    /// statement password, try all of them silently first — PDF decryption
-    /// is a local, unlimited-attempt operation, so there's no cost to
-    /// trying every saved password before ever bothering the user with a
-    /// prompt.
-    private func handle(_ document: PDFDocument) {
-        guard document.isLocked else {
+    /// PDFDocument.isLocked is unreliable for some encryption variants (see
+    /// StatementReconciler.requiresPassword), so this checks both signals
+    /// rather than isLocked alone before deciding extraction can proceed
+    /// straight away. If any account has a Keychain-saved statement
+    /// password, try all of them silently first — PDF decryption is a
+    /// local, unlimited-attempt operation, so there's no cost to trying
+    /// every saved password before ever bothering the user with a prompt.
+    private func handle(_ document: PDFDocument, data: Data) {
+        guard StatementReconciler.requiresPassword(document, data: data) else {
             coordinator.processManualStatement(document, accounts: accounts, transactions: transactions)
             return
         }

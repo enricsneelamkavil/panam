@@ -1,7 +1,13 @@
 import Foundation
 
 /// Keys and defaults for app-wide settings stored via @AppStorage.
-enum AppSettings {
+///
+/// Explicitly nonisolated: these are plain string/Int constants (and one
+/// pure helper), read from both MainActor SwiftUI views (@AppStorage) and
+/// background contexts (StatementAutoFetchProcessor, DriveBackupManager's
+/// SettingsBackup) alike — none of that should need an actor hop just to
+/// read a key name.
+nonisolated enum AppSettings {
     static let salaryDayKey = "salaryDay"
     static let salaryDayDefault = 1          // 1–31
 

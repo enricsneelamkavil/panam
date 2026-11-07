@@ -101,6 +101,14 @@ struct RecurringView: View {
                         .swipeActions(edge: .leading, allowsFullSwipe: false) {
                             subscriptionLifecycleActions(for: payment)
                         }
+                        .contextMenu {
+                            subscriptionLifecycleActions(for: payment)
+                            Button(role: .destructive) {
+                                delete(payment)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
                     }
                     .onDelete(perform: deletePayments)
                 }
@@ -222,9 +230,13 @@ struct RecurringView: View {
 
     private func deletePayments(at offsets: IndexSet) {
         for index in offsets {
-            // Occurrences are removed automatically via the cascade delete rule.
-            modelContext.delete(filteredPayments[index])
+            delete(filteredPayments[index])
         }
+    }
+
+    private func delete(_ payment: RecurringPayment) {
+        // Occurrences are removed automatically via the cascade delete rule.
+        modelContext.delete(payment)
     }
 }
 
