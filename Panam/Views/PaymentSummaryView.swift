@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// Reusable read-only summary for something already paid/contributed or bounced.
+/// Reusable read-only summary for something already paid/contributed, bounced, or paused.
 /// Model-agnostic counterpart to PaymentConfirmationSheet.
 struct PaymentSummaryView: View {
     @Environment(\.dismiss) private var dismiss
@@ -19,18 +19,26 @@ struct PaymentSummaryView: View {
     var dateLabel = "Paid On"
     var statusLabel: String? = nil
     var actionButtonTitle = "Mark as Unpaid"
-    /// When non-nil, offers an undo/action button (e.g. "Mark as Unpaid" or "Mark as Not Bounced").
+    /// When non-nil, offers an undo/action button (e.g. "Mark as Unpaid", "Mark as Not Bounced", or "Mark as Not Paused").
     /// The closure is responsible for the underlying model state change; this view
     /// only dismisses afterward.
     var onMarkUnpaid: (() -> Void)? = nil
+
+    private var statusIcon: String {
+        statusLabel == "Paused" ? "pause.circle.fill" : "xmark.circle.fill"
+    }
+
+    private var statusColor: Color {
+        statusLabel == "Paused" ? .purple : .orange
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     if let statusLabel {
-                        Label(statusLabel, systemImage: "xmark.circle.fill")
-                            .foregroundStyle(.orange)
+                        Label(statusLabel, systemImage: statusIcon)
+                            .foregroundStyle(statusColor)
                     }
                     LabeledContent("Due Date") {
                         Text(dueDate, format: .dateTime.day().month(.abbreviated).year())
@@ -43,7 +51,7 @@ struct PaymentSummaryView: View {
                         LabeledContent(amountLabel) {
                             Text(actualAmount,
                                  format: .currency(code: "INR").locale(Locale(identifier: "en_IN")))
-                                .foregroundStyle(statusLabel == nil ? .green : .orange)
+                                .foregroundStyle(statusLabel == nil ? .green : statusColor)
                         }
                     }
                     if let completedDate {
@@ -59,7 +67,7 @@ struct PaymentSummaryView: View {
                             onMarkUnpaid()
                             dismiss()
                         }
-                        .foregroundStyle(.red)
+                        .foregroundStyle(statusLabel == "Paused" ? .blue : .red)
                     }
                 }
             }

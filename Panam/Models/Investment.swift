@@ -14,6 +14,10 @@ final class Investment {
     var linkedTransaction: Transaction?
     var isRecurring: Bool = false
     var isActive: Bool = true
+    /// Temporarily stopped, distinct from inactive: no new occurrences are
+    /// generated while true, and future occurrences are removed until resumed.
+    var isPaused: Bool = false
+    var pausedDate: Date?
     var cadence: Cadence?
     var autopayEnabled: Bool = false
     /// Amount already invested before tracking started, for recurring investments only.
@@ -45,7 +49,8 @@ final class Investment {
     init(instrumentType: InstrumentType, name: String, amount: Double, date: Date = .now,
          note: String = "", account: Account? = nil,
          isRecurring: Bool = false, cadence: Cadence? = nil, isActive: Bool = true,
-         autopayEnabled: Bool = false, priorAmount: Double = 0) {
+         autopayEnabled: Bool = false, priorAmount: Double = 0,
+         isPaused: Bool = false, pausedDate: Date? = nil) {
         self.instrumentType = instrumentType
         self.name = name
         self.amount = amount
@@ -57,6 +62,8 @@ final class Investment {
         self.isActive = isActive
         self.autopayEnabled = autopayEnabled
         self.priorAmount = priorAmount
+        self.isPaused = isPaused
+        self.pausedDate = pausedDate
     }
 }
 

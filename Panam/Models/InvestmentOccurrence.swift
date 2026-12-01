@@ -12,6 +12,8 @@ final class InvestmentOccurrence {
     var contributedDate: Date?
     var isBounced: Bool = false
     var bouncedDate: Date?
+    var isPaused: Bool = false
+    var pausedDate: Date?
     var linkedTransaction: Transaction?
     var parent: Investment?
 
@@ -28,11 +30,24 @@ extension InvestmentOccurrence {
     /// the linked expense Transaction against the parent investment's account
     /// with the preset "Investment" category, and applies the balance
     /// adjustment. Same pattern as RecurringOccurrence.markPaid.
-    func markContributed(actualAmount: Double, on date: Date = .now, context: ModelContext) {
+    ///
+    /// For daily investments marked on another date, the date defaults to
+    /// the occurrence's `dueDate` (the day in the transaction line),
+    /// not the day on which it was marked as contributed.
+    func markContributed(actualAmount: Double, on date: Date? = nil, context: ModelContext) {
         guard let investment = parent else { return }
 
+        let contributionDate: Date
+        if let date {
+            contributionDate = date
+        } else if investment.cadence == .daily {
+            contributionDate = dueDate
+        } else {
+            contributionDate = .now
+        }
+
         isContributed = true
-        contributedDate = date
+        contributedDate = contributionDate
         self.actualAmount = actualAmount
 
         let descriptor = FetchDescriptor<Category>(
@@ -42,7 +57,7 @@ extension InvestmentOccurrence {
 
         let transaction = Transaction(
             amount: actualAmount,
-            date: date,
+            date: contributionDate,
             note: investment.name,
             type: .expense,
             account: investment.account,

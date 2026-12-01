@@ -8,7 +8,7 @@ enum InvestmentOccurrenceGenerator {
     static func generateOccurrences(for investment: Investment,
                                     monthsAhead: Int = 12,
                                     context: ModelContext) {
-        guard investment.isRecurring, investment.isActive,
+        guard investment.isRecurring, investment.isActive, !investment.isPaused,
               let cadence = investment.cadence
         else { return }
 
@@ -46,5 +46,23 @@ enum InvestmentOccurrenceGenerator {
             context.delete(occurrence)
         }
         generateOccurrences(for: investment, context: context)
+    }
+
+    /// Pauses or resumes a recurring investment. Pausing deletes uncontributed
+    /// future occurrences while keeping past history; resuming generates upcoming
+    /// occurrences from the investment's schedule.
+    static func setPaused(_ paused: Bool, for investment: Investment, context: ModelContext) {
+        investment.isPaused = paused
+        if paused {
+            investment.pausedDate = .now
+            let now = Date.now
+            for occurrence in investment.occurrences
+            where !occurrence.isContributed && occurrence.dueDate > now {
+                context.delete(occurrence)
+            }
+        } else {
+            investment.pausedDate = nil
+            generateOccurrences(for: investment, context: context)
+        }
     }
 }

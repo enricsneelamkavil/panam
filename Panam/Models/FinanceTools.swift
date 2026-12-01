@@ -177,7 +177,7 @@ nonisolated struct UpcomingDuesTool: Tool {
 
             let contributions = fetchAll(InvestmentOccurrence.self, from: context)
                 .filter {
-                    !$0.isContributed && ($0.parent?.isActive ?? false) && $0.parent?.cadence != .daily
+                    !$0.isContributed && !$0.isBounced && !$0.isPaused && ($0.parent?.isActive ?? false) && ($0.parent?.isPaused != true) && $0.parent?.cadence != .daily
                         && calendar.startOfDay(for: $0.dueDate) <= windowEnd
                 }
                 .sorted { $0.dueDate < $1.dueDate }

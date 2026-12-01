@@ -21,6 +21,7 @@ struct InvestmentDetailView: View {
 
     @State private var showingEditSheet = false
     @State private var selectedOccurrence: InvestmentOccurrence?
+    @State private var showingAllOccurrences = false
 
     private static let currencyFormat = FloatingPointFormatStyle<Double>.Currency
         .currency(code: "INR")
@@ -30,9 +31,45 @@ struct InvestmentDetailView: View {
         investment.occurrences.sorted { $0.dueDate < $1.dueDate }
     }
 
+    /// Determines if an occurrence should be hidden from the default list view:
+    /// 1. More than 3 days beyond the current date.
+    /// 2. Marked as paid (contributed), paused, or bounced more than 3 days ago.
+    /// Pending/due/overdue occurrences up to 3 days beyond current date are always shown.
+    private func shouldHide(_ occurrence: InvestmentOccurrence) -> Bool {
+        let calendar = Calendar.current
+        let todayStart = calendar.startOfDay(for: .now)
+
+        // Don't show more than 3 days beyond the current date
+        if let threeDaysAhead = calendar.date(byAdding: .day, value: 3, to: todayStart),
+           calendar.startOfDay(for: occurrence.dueDate) > threeDaysAhead {
+            return true
+        }
+
+        // Hide occurrences marked as paid, paused, or bounced more than 3 days ago
+        if occurrence.isContributed || occurrence.isPaused || occurrence.isBounced {
+            if let threeDaysAgo = calendar.date(byAdding: .day, value: -3, to: todayStart),
+               calendar.startOfDay(for: occurrence.dueDate) < threeDaysAgo {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private var visibleOccurrences: [InvestmentOccurrence] {
+        if showingAllOccurrences {
+            return sortedOccurrences
+        }
+        return sortedOccurrences.filter { !shouldHide($0) }
+    }
+
+    private var hiddenOccurrencesCount: Int {
+        sortedOccurrences.count - visibleOccurrences.count
+    }
+
     private var nextDueDate: Date? {
         investment.occurrences
-            .filter { !$0.isContributed }
+            .filter { !$0.isContributed && !$0.isBounced && !$0.isPaused }
             .min(by: { $0.dueDate < $1.dueDate })?
             .dueDate
     }
@@ -93,9 +130,41 @@ struct InvestmentDetailView: View {
                     LabeledContent("Total Contributed") {
                         Text(investment.totalContributed, format: Self.currencyFormat)
                     }
-                    if !investment.isActive {
-                        Text("Paused")
-                            .foregroundStyle(.orange)
+                    if investment.isPaused {
+                        HStack {
+                            Text("Status")
+                            Spacer()
+                            Text("Paused\(investment.pausedDate != nil ? " since \(investment.pausedDate!.formatted(date: .abbreviated, time: .omitted))" : "")")
+                                .foregroundStyle(.purple)
+                        }
+                    } else if !investment.isActive {
+                        HStack {
+                            Text("Status")
+                            Spacer()
+                            Text("Inactive")
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+
+            if investment.isRecurring {
+                Section {
+                    Button {
+                        togglePauseInvestment()
+                    } label: {
+                        HStack {
+                            Label(investment.isPaused ? "Resume Recurring Investment" : "Pause Recurring Investment",
+                                  systemImage: investment.isPaused ? "play.circle.fill" : "pause.circle.fill")
+                            Spacer()
+                        }
+                    }
+                    .tint(investment.isPaused ? .blue : .purple)
+                } footer: {
+                    if investment.isPaused {
+                        Text("This investment is paused. Resuming will schedule future occurrences starting today.")
+                    } else {
+                        Text("Pausing temporarily stops upcoming occurrences without deleting past contributions.")
                     }
                 }
             }
@@ -104,6 +173,24 @@ struct InvestmentDetailView: View {
             // pure contribution history and never moves on its own;
             // everything here is the current-worth figure a confirmed Demat
             // Statements match writes (see Investment.currentValue).
+            if investment.currentValue == nil {
+                Section {
+                    Button {
+                        showingEditSheet = true
+                    } label: {
+                        HStack {
+                            Label("Add Current Holding Value", systemImage: "plus.circle")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                } footer: {
+                    Text("Track returns by adding the current value of this holding manually or importing it from email statements.")
+                }
+            }
+
             if let currentValue = investment.currentValue, let returnsAmount {
                 Section {
                     LabeledContent("Current Value") {
@@ -128,13 +215,13 @@ struct InvestmentDetailView: View {
                 } header: {
                     Text("Returns")
                 } footer: {
-                    Text("What this investment is actually worth right now, from your last confirmed Demat Statements match — separate from Invested above, which is only what you've put in.")
+                    Text("What this investment is actually worth right now — separate from Invested above, which is only what you've put in.")
                 }
             }
 
             if investment.isRecurring {
-                Section("Occurrences") {
-                    ForEach(sortedOccurrences) { occurrence in
+                Section {
+                    ForEach(visibleOccurrences) { occurrence in
                         Button {
                             selectedOccurrence = occurrence
                         } label: {
@@ -147,6 +234,30 @@ struct InvestmentDetailView: View {
                         .contextMenu {
                             occurrenceActions(for: occurrence)
                         }
+                    }
+
+                    if hiddenOccurrencesCount > 0 {
+                        Button {
+                            withAnimation {
+                                showingAllOccurrences.toggle()
+                            }
+                        } label: {
+                            HStack {
+                                Text(showingAllOccurrences ? "Show fewer occurrences" : "Show all occurrences (\(hiddenOccurrencesCount) hidden)")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.appPrimary)
+                                Spacer()
+                                Image(systemName: showingAllOccurrences ? "chevron.up" : "chevron.down")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Occurrences")
+                } footer: {
+                    if hiddenOccurrencesCount > 0 && !showingAllOccurrences {
+                        Text("Occurrences beyond 3 days from today or marked paid, paused, or bounced more than 3 days ago are hidden.")
                     }
                 }
             }
@@ -193,16 +304,59 @@ struct InvestmentDetailView: View {
                     }
                 )
                 .presentationDetents([.medium])
+            } else if occurrence.isPaused {
+                PaymentSummaryView(
+                    title: "Contribution Details",
+                    dueDate: occurrence.dueDate,
+                    expectedAmount: occurrence.expectedAmount,
+                    actualAmount: 0,
+                    completedDate: occurrence.pausedDate,
+                    amountLabel: "Contributed",
+                    dateLabel: "Paused On",
+                    statusLabel: "Paused",
+                    actionButtonTitle: "Mark as Not Paused",
+                    onMarkUnpaid: {
+                        occurrence.isPaused = false
+                        occurrence.pausedDate = nil
+                    }
+                )
+                .presentationDetents([.medium])
             } else {
-                MarkContributedView(occurrence: occurrence)
-                    .presentationDetents([.medium])
+                PaymentConfirmationSheet(
+                    title: "Mark as Contributed",
+                    dueDate: occurrence.dueDate,
+                    expectedAmount: occurrence.expectedAmount
+                ) { actual in
+                    occurrence.isBounced = false
+                    occurrence.bouncedDate = nil
+                    occurrence.isPaused = false
+                    occurrence.pausedDate = nil
+                    occurrence.markContributed(actualAmount: actual, context: modelContext)
+                }
+                .presentationDetents([.medium])
+            }
+        }
+        .onAppear {
+            if investment.cadence == .daily {
+                for occurrence in investment.occurrences where occurrence.isContributed {
+                    if occurrence.contributedDate != occurrence.dueDate {
+                        occurrence.contributedDate = occurrence.dueDate
+                    }
+                    if let tx = occurrence.linkedTransaction, tx.date != occurrence.dueDate {
+                        tx.date = occurrence.dueDate
+                    }
+                }
             }
         }
     }
 
+    private func togglePauseInvestment() {
+        InvestmentOccurrenceGenerator.setPaused(!investment.isPaused, for: investment, context: modelContext)
+    }
+
     @ViewBuilder
     private func occurrenceActions(for occurrence: InvestmentOccurrence) -> some View {
-        if !occurrence.isContributed && !occurrence.isBounced {
+        if !occurrence.isContributed && !occurrence.isBounced && !occurrence.isPaused {
             Button {
                 occurrence.isBounced = true
                 occurrence.bouncedDate = .now
@@ -210,12 +364,28 @@ struct InvestmentDetailView: View {
                 Label("Mark as Bounced", systemImage: "xmark.circle")
             }
             .tint(.orange)
+
+            Button {
+                occurrence.isPaused = true
+                occurrence.pausedDate = .now
+            } label: {
+                Label("Mark as Paused", systemImage: "pause.circle")
+            }
+            .tint(.purple)
         } else if occurrence.isBounced {
             Button {
                 occurrence.isBounced = false
                 occurrence.bouncedDate = nil
             } label: {
                 Label("Mark as Not Bounced", systemImage: "arrow.uturn.backward")
+            }
+            .tint(.blue)
+        } else if occurrence.isPaused {
+            Button {
+                occurrence.isPaused = false
+                occurrence.pausedDate = nil
+            } label: {
+                Label("Mark as Not Paused", systemImage: "arrow.uturn.backward")
             }
             .tint(.blue)
         }
@@ -237,6 +407,10 @@ struct InvestmentDetailView: View {
         occurrence.isContributed = false
         occurrence.actualAmount = nil
         occurrence.contributedDate = nil
+        occurrence.isBounced = false
+        occurrence.bouncedDate = nil
+        occurrence.isPaused = false
+        occurrence.pausedDate = nil
     }
 }
 
@@ -277,6 +451,17 @@ private struct OccurrenceRow: View {
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
+            } else if occurrence.isPaused {
+                HStack(spacing: 6) {
+                    Image(systemName: "pause.circle.fill")
+                        .foregroundStyle(.purple)
+                    Text("Paused")
+                        .font(.subheadline)
+                        .foregroundStyle(.purple)
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
             } else {
                 HStack(spacing: 4) {
                     Text("Due")
@@ -292,70 +477,6 @@ private struct OccurrenceRow: View {
     }
 }
 
-/// Sheet for marking an occurrence contributed, allowing the actual amount
-/// to differ from the expected one — adapted from MarkPaidView.
-private struct MarkContributedView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
-
-    let occurrence: InvestmentOccurrence
-
-    @State private var actualAmount: Double?
-
-    private var canContribute: Bool {
-        guard let actualAmount else { return false }
-        return actualAmount > 0
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    LabeledContent("Due Date") {
-                        Text(occurrence.dueDate, format: .dateTime.day().month(.abbreviated).year())
-                    }
-                    LabeledContent("Expected") {
-                        Text(occurrence.expectedAmount,
-                             format: .currency(code: "INR").locale(Locale(identifier: "en_IN")))
-                    }
-                }
-
-                Section {
-                    TextField("Actual Amount Contributed", value: $actualAmount, format: .number)
-                        .keyboardType(.decimalPad)
-                }
-
-                Section {
-                    Button("Mark as Contributed") {
-                        markContributed()
-                    }
-                    .disabled(!canContribute)
-                }
-            }
-            .navigationTitle("Mark as Contributed")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-            }
-            .onAppear {
-                actualAmount = occurrence.expectedAmount
-            }
-        }
-    }
-
-    private func markContributed() {
-        guard let actualAmount, actualAmount > 0 else { return }
-        occurrence.isBounced = false
-        occurrence.bouncedDate = nil
-        occurrence.markContributed(actualAmount: actualAmount, context: modelContext)
-        dismiss()
-    }
-}
-
 #Preview {
     NavigationStack {
         InvestmentDetailView(
@@ -363,6 +484,7 @@ private struct MarkContributedView: View {
                                    amount: 5000)
         )
     }
+    .environment(EmailFetchCoordinator())
     .modelContainer(
         for: [Account.self, Category.self, Transaction.self,
               Investment.self, InvestmentOccurrence.self],

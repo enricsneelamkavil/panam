@@ -13,6 +13,7 @@ struct RecurringDetailView: View {
 
     @State private var showingEditSheet = false
     @State private var selectedOccurrence: RecurringOccurrence?
+    @State private var showingAllOccurrences = false
 
     private static let currencyFormat = FloatingPointFormatStyle<Double>.Currency
         .currency(code: "INR")
@@ -20,6 +21,42 @@ struct RecurringDetailView: View {
 
     private var sortedOccurrences: [RecurringOccurrence] {
         payment.occurrences.sorted { $0.dueDate < $1.dueDate }
+    }
+
+    /// Determines if an occurrence should be hidden from the default list view:
+    /// 1. More than 3 days beyond the current date.
+    /// 2. Marked as paid or bounced more than 3 days ago.
+    /// Pending/due/overdue occurrences up to 3 days beyond current date are always shown.
+    private func shouldHide(_ occurrence: RecurringOccurrence) -> Bool {
+        let calendar = Calendar.current
+        let todayStart = calendar.startOfDay(for: .now)
+
+        // Don't show more than 3 days beyond the current date
+        if let threeDaysAhead = calendar.date(byAdding: .day, value: 3, to: todayStart),
+           calendar.startOfDay(for: occurrence.dueDate) > threeDaysAhead {
+            return true
+        }
+
+        // Hide occurrences marked as paid or bounced more than 3 days ago
+        if occurrence.isPaid || occurrence.isBounced {
+            if let threeDaysAgo = calendar.date(byAdding: .day, value: -3, to: todayStart),
+               calendar.startOfDay(for: occurrence.dueDate) < threeDaysAgo {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private var visibleOccurrences: [RecurringOccurrence] {
+        if showingAllOccurrences {
+            return sortedOccurrences
+        }
+        return sortedOccurrences.filter { !shouldHide($0) }
+    }
+
+    private var hiddenOccurrencesCount: Int {
+        sortedOccurrences.count - visibleOccurrences.count
     }
 
     var body: some View {
@@ -71,8 +108,8 @@ struct RecurringDetailView: View {
                 }
             }
 
-            Section("Occurrences") {
-                ForEach(sortedOccurrences) { occurrence in
+            Section {
+                ForEach(visibleOccurrences) { occurrence in
                     Button {
                         selectedOccurrence = occurrence
                     } label: {
@@ -85,6 +122,30 @@ struct RecurringDetailView: View {
                     .contextMenu {
                         occurrenceActions(for: occurrence)
                     }
+                }
+
+                if hiddenOccurrencesCount > 0 {
+                    Button {
+                        withAnimation {
+                            showingAllOccurrences.toggle()
+                        }
+                    } label: {
+                        HStack {
+                            Text(showingAllOccurrences ? "Show fewer occurrences" : "Show all occurrences (\(hiddenOccurrencesCount) hidden)")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.appPrimary)
+                            Spacer()
+                            Image(systemName: showingAllOccurrences ? "chevron.up" : "chevron.down")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("Occurrences")
+            } footer: {
+                if hiddenOccurrencesCount > 0 && !showingAllOccurrences {
+                    Text("Occurrences beyond 3 days from today or marked paid or bounced more than 3 days ago are hidden.")
                 }
             }
         }
@@ -139,6 +200,18 @@ struct RecurringDetailView: View {
                     occurrence.markPaid(actualAmount: actual, context: modelContext)
                 }
                 .presentationDetents([.medium])
+            }
+        }
+        .onAppear {
+            if payment.cadence == .daily {
+                for occurrence in payment.occurrences where occurrence.isPaid {
+                    if occurrence.paidDate != occurrence.dueDate {
+                        occurrence.paidDate = occurrence.dueDate
+                    }
+                    if let tx = occurrence.linkedTransaction, tx.date != occurrence.dueDate {
+                        tx.date = occurrence.dueDate
+                    }
+                }
             }
         }
     }

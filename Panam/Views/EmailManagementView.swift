@@ -1233,7 +1233,7 @@ private struct PDFPasswordPromptSheet: View {
 /// Investment.upstoxHoldingName) plus a review list for everything that
 /// didn't, where confirming or re-picking an Investment is what actually
 /// writes currentValue/lastValuationDate.
-private struct DematStatementsSheet: View {
+struct DematStatementsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(EmailFetchCoordinator.self) private var coordinator
 
@@ -1545,7 +1545,7 @@ private struct DematHoldingRow: View {
                 if let suggested = candidate.suggestedInvestment {
                     Label("Matches \(suggested.name)", systemImage: "checkmark.circle")
                 } else {
-                    Label("No match found — tap to pick", systemImage: "questionmark.circle")
+                    Label("No match found — tap to pick or create", systemImage: "questionmark.circle")
                 }
             }
             .font(.caption)
@@ -1581,27 +1581,40 @@ private struct DematInvestmentPickerSheet: View {
     let candidate: DematHoldingReviewCandidate
     let investments: [Investment]
 
+    @State private var showingCreateNewInvestment = false
+
     var body: some View {
         NavigationStack {
             List {
-                Button("No Match — Skip This Holding") {
-                    coordinator.reassignDematCandidate(candidate.id, to: nil)
-                    dismiss()
-                }
-                .foregroundStyle(.secondary)
-
-                ForEach(investments) { investment in
+                Section {
                     Button {
-                        coordinator.reassignDematCandidate(candidate.id, to: investment)
-                        dismiss()
+                        showingCreateNewInvestment = true
                     } label: {
-                        HStack {
-                            Text(investment.name)
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            if investment.persistentModelID == candidate.suggestedInvestment?.persistentModelID {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(.tint)
+                        Label("Create New Investment for this Holding", systemImage: "plus.circle.fill")
+                            .foregroundStyle(Color.appPrimary)
+                    }
+                }
+
+                Section {
+                    Button("No Match — Skip This Holding") {
+                        coordinator.reassignDematCandidate(candidate.id, to: nil)
+                        dismiss()
+                    }
+                    .foregroundStyle(.secondary)
+
+                    ForEach(investments) { investment in
+                        Button {
+                            coordinator.reassignDematCandidate(candidate.id, to: investment)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Text(investment.name)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                if investment.persistentModelID == candidate.suggestedInvestment?.persistentModelID {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.tint)
+                                }
                             }
                         }
                     }
@@ -1613,6 +1626,18 @@ private struct DematInvestmentPickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $showingCreateNewInvestment) {
+                AddEditInvestmentView(
+                    initialName: candidate.holding.instrumentName,
+                    initialAmount: candidate.currentValue ?? 0,
+                    initialCurrentValue: candidate.currentValue,
+                    initialHoldingName: candidate.holding.instrumentName,
+                    onSaved: { newInvestment in
+                        coordinator.confirmDematMatch(candidate, investment: newInvestment)
+                        dismiss()
+                    }
+                )
             }
         }
     }

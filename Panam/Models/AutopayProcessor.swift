@@ -5,16 +5,29 @@ extension RecurringOccurrence {
     /// Marks this occurrence paid: records the actual amount, creates the
     /// linked expense Transaction from the template's account/category, and
     /// applies the balance adjustment. Shared by manual mark-as-paid and autopay.
-    func markPaid(actualAmount: Double, on date: Date = .now, context: ModelContext) {
+    ///
+    /// For daily recurring payments marked on another date, the date defaults to
+    /// the occurrence's `dueDate` (the day in the transaction line),
+    /// not the day on which it was marked as paid.
+    func markPaid(actualAmount: Double, on date: Date? = nil, context: ModelContext) {
         guard let payment = parent else { return }
 
+        let paymentDate: Date
+        if let date {
+            paymentDate = date
+        } else if payment.cadence == .daily {
+            paymentDate = dueDate
+        } else {
+            paymentDate = .now
+        }
+
         isPaid = true
-        paidDate = date
+        paidDate = paymentDate
         self.actualAmount = actualAmount
 
         let transaction = Transaction(
             amount: actualAmount,
-            date: date,
+            date: paymentDate,
             note: payment.name,
             type: .expense,
             account: payment.account,
@@ -64,12 +77,12 @@ enum AutopayProcessor {
 
         let investmentDescriptor = FetchDescriptor<InvestmentOccurrence>(
             // Same isBounced exclusion as above, for bounced SIP/MF contributions.
-            predicate: #Predicate { !$0.isContributed && !$0.isBounced && $0.dueDate <= now }
+            predicate: #Predicate { !$0.isContributed && !$0.isBounced && !$0.isPaused && $0.dueDate <= now }
         )
         guard let dueInvestmentOccurrences = try? context.fetch(investmentDescriptor) else { return }
 
         for occurrence in dueInvestmentOccurrences
-        where occurrence.parent?.autopayEnabled == true && occurrence.parent?.isActive == true {
+        where occurrence.parent?.autopayEnabled == true && occurrence.parent?.isActive == true && occurrence.parent?.isPaused != true {
             occurrence.markContributed(actualAmount: occurrence.expectedAmount,
                                        on: occurrence.dueDate, context: context)
         }

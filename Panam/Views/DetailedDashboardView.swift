@@ -672,7 +672,7 @@ struct DetailedDashboardView: View {
             }
             .reduce(0) { $0 + $1.expectedAmount }
         let sips = investmentOccurrences
-            .filter { !$0.isContributed && ($0.parent?.isActive ?? false) && $0.dueDate < monthEnd }
+            .filter { !$0.isContributed && !$0.isBounced && !$0.isPaused && ($0.parent?.isActive ?? false) && ($0.parent?.isPaused != true) && $0.dueDate < monthEnd }
             .reduce(0) { $0 + $1.expectedAmount }
         let emis = emiInstallments
             .filter { !$0.isPaid && $0.dueDate < monthEnd }

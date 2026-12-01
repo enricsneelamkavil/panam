@@ -279,6 +279,8 @@ nonisolated struct InvestmentBackup: Codable {
     var cadence: Cadence?
     var autopayEnabled: Bool
     var priorAmount: Double
+    var isPaused: Bool?
+    var pausedDate: Date?
 
     init(_ m: Investment, validTransactionIDs: Set<PersistentIdentifier>) {
         backupID = m.backupID
@@ -294,6 +296,8 @@ nonisolated struct InvestmentBackup: Codable {
         cadence = m.cadence
         autopayEnabled = m.autopayEnabled
         priorAmount = m.priorAmount
+        isPaused = m.isPaused
+        pausedDate = m.pausedDate
     }
 }
 
@@ -306,6 +310,10 @@ nonisolated struct InvestmentOccurrenceBackup: Codable {
     var contributedDate: Date?
     var linkedTransactionID: UUID?
     var parentID: UUID?
+    var isBounced: Bool?
+    var bouncedDate: Date?
+    var isPaused: Bool?
+    var pausedDate: Date?
 
     init(_ m: InvestmentOccurrence, validTransactionIDs: Set<PersistentIdentifier>) {
         backupID = m.backupID
@@ -316,6 +324,10 @@ nonisolated struct InvestmentOccurrenceBackup: Codable {
         contributedDate = m.contributedDate
         linkedTransactionID = safeBackupID(m.linkedTransaction, validTransactionIDs: validTransactionIDs)
         parentID = m.parent?.backupID
+        isBounced = m.isBounced
+        bouncedDate = m.bouncedDate
+        isPaused = m.isPaused
+        pausedDate = m.pausedDate
     }
 }
 
@@ -708,6 +720,8 @@ final class DriveBackupManager {
                                 note: b.note, isRecurring: b.isRecurring, cadence: b.cadence, isActive: b.isActive,
                                 autopayEnabled: b.autopayEnabled, priorAmount: b.priorAmount)
             m.backupID = b.backupID
+            m.isPaused = b.isPaused ?? false
+            m.pausedDate = b.pausedDate
             context.insert(m)
             investmentsByID[b.backupID] = m
         }
@@ -719,6 +733,10 @@ final class DriveBackupManager {
             m.actualAmount = b.actualAmount
             m.isContributed = b.isContributed
             m.contributedDate = b.contributedDate
+            m.isBounced = b.isBounced ?? false
+            m.bouncedDate = b.bouncedDate
+            m.isPaused = b.isPaused ?? false
+            m.pausedDate = b.pausedDate
             context.insert(m)
             investmentOccurrencesByID[b.backupID] = m
         }

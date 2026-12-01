@@ -88,6 +88,17 @@ struct InvestmentsView: View {
                                             InvestmentRow(investment: investment)
                                         }
                                     }
+                                    .swipeActions(edge: .leading) {
+                                        if investment.isRecurring {
+                                            Button {
+                                                togglePause(investment)
+                                            } label: {
+                                                Label(investment.isPaused ? "Resume" : "Pause",
+                                                      systemImage: investment.isPaused ? "play.circle" : "pause.circle")
+                                            }
+                                            .tint(investment.isPaused ? .blue : .purple)
+                                        }
+                                    }
                                 }
                                 .onDelete { offsets in
                                     deleteInvestments(at: offsets, from: typeInvestments)
@@ -174,6 +185,10 @@ struct InvestmentsView: View {
         .padding(.horizontal, 4)
     }
 
+    private func togglePause(_ investment: Investment) {
+        InvestmentOccurrenceGenerator.setPaused(!investment.isPaused, for: investment, context: modelContext)
+    }
+
     private func deleteInvestments(at offsets: IndexSet, from typeInvestments: [Investment]) {
         for index in offsets {
             let investment = typeInvestments[index]
@@ -210,7 +225,7 @@ private struct RecurringInvestmentRow: View {
 
     private var nextDueDate: Date? {
         investment.occurrences
-            .filter { !$0.isContributed }
+            .filter { !$0.isContributed && !$0.isBounced && !$0.isPaused }
             .min(by: { $0.dueDate < $1.dueDate })?
             .dueDate
     }
@@ -226,7 +241,11 @@ private struct RecurringInvestmentRow: View {
                             .foregroundStyle(.tint)
                     }
                 }
-                if let nextDueDate {
+                if investment.isPaused {
+                    Text("Paused")
+                        .font(.caption)
+                        .foregroundStyle(.purple)
+                } else if let nextDueDate {
                     Text("Next: \(nextDueDate.formatted(date: .abbreviated, time: .omitted))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -250,6 +269,7 @@ private struct RecurringInvestmentRow: View {
 
 #Preview {
     InvestmentsView()
+        .environment(EmailFetchCoordinator())
         .modelContainer(
             for: [Account.self, Category.self, Transaction.self,
                   RecurringPayment.self, RecurringOccurrence.self,

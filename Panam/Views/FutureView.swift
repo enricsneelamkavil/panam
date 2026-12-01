@@ -23,7 +23,7 @@ struct FutureView: View {
 
         let investments = investmentOccurrences
             .filter {
-                !$0.isContributed && ($0.parent?.isActive ?? false)
+                !$0.isContributed && !$0.isBounced && !$0.isPaused && ($0.parent?.isActive ?? false) && ($0.parent?.isPaused != true)
                     && ($0.parent?.cadence?.reminderEligible ?? true) && $0.dueDate <= cutoff
             }
             .map { FutureItem(name: $0.parent?.name ?? "Investment", amount: $0.expectedAmount, dueDate: $0.dueDate, isInvestment: true) }
